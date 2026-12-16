@@ -127,3 +127,10 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# TSL project (local artifacts)
+dataset/
+dataset_sample/
+models/*.keras
+models/*.h5
+results/
