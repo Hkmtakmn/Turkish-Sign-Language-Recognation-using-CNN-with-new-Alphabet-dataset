@@ -1,0 +1,272 @@
+"""MediaPipe hand detection used by the real-time demo.
+
+The hand landmarker model refuses to open paths that contain non-ASCII
+characters on Windows (the repository lives under a Turkish user folder), so
+the model is copied to an ASCII temporary path before it is loaded.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+# MediaPipe is chatty on stderr; keep the demo console readable.
+os.environ.setdefault("GLOG_minloglevel", "2")
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+
+import cv2
+import numpy as np
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_ASSET = REPO_ROOT / "models" / "hand_landmarker.task"
+
+
+# Landmark indices used to recognise the TİD letter B.  The letter is made
+# with two "O" hands side by side: thumb tip and index tip touch, the other
+# three fingers are curled.  This is the shape shown in the official MEB
+# dictionary and in every B image of the dataset.
+THUMB_TIP = 4
+INDEX_TIP = 8
+CURL_JOINTS = ((10, 12), (14, 16), (18, 20))  # (PIP, tip) for middle/ring/pinky
+
+# A thumb-index gap up to 35% of the hand box is still an O hand in practice.
+# The curled-finger count is only required on one of the two hands: MediaPipe
+# often reports the other hand's fingers as straight when the knuckles face
+# the camera, which is exactly how dataset B is photographed.
+O_HAND_RATIO = 0.35
+
+
+def _hand_shape(landmarks) -> tuple[float, int]:
+    """Return (thumb-index gap / hand size, number of curled fingers)."""
+    points = np.array([[point.x, point.y] for point in landmarks], dtype=np.float32)
+    width = float(points[:, 0].max() - points[:, 0].min())
+    height = float(points[:, 1].max() - points[:, 1].min())
+    size = max(width, height, 1e-6)
+    gap = float(np.linalg.norm(points[THUMB_TIP] - points[INDEX_TIP]) / size)
+    wrist = points[0]
+    curled = sum(
+        1
+        for pip, tip in CURL_JOINTS
+        if np.linalg.norm(points[tip] - wrist) <= np.linalg.norm(points[pip] - wrist)
+    )
+    return gap, curled
+
+
+@dataclass
+class HandInfo:
+    count: int = 0
+    largest_fraction: float = 0.0
+    second_fraction: float = 0.0
+    center_distance: float = 99.0
+    center_offset: float = 0.0
+    vertical_distance: float = 99.0
+    o_gaps: tuple[float, ...] = ()
+    curled_counts: tuple[int, ...] = ()
+    boxes: tuple[tuple[float, float, float, float], ...] = ()
+
+    @property
+    def both_close(self) -> bool:
+        """True when two similarly sized, nearby hands are signing together."""
+        return (
+            self.count >= 2
+            and self.center_distance <= 2.0
+            and self.second_fraction >= 0.5 * self.largest_fraction
+        )
+
+    @property
+    def both_o_hands(self) -> bool:
+        """True for the two-handed TİD B: two nearby O hands side by side."""
+        return (
+            self.both_close
+            and len(self.o_gaps) >= 2
+            and len(self.curled_counts) >= 2
+            and self.o_gaps[0] <= O_HAND_RATIO
+            and self.o_gaps[1] <= O_HAND_RATIO
+            and max(self.curled_counts[0], self.curled_counts[1]) >= 1
+            # B is signed with the hands next to each other, not one above
+            # the other.  A generous limit keeps tilted wrists working.
+            and self.vertical_distance <= 0.75
+        )
+
+    @property
+    def any_visible(self) -> bool:
+        return self.count > 0
+
+
+def _is_ascii(path: Path) -> bool:
+    try:
+        str(path).encode("ascii")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def ascii_asset_path(asset: Path) -> Path:
+    """Return a copy of *asset* whose full path is ASCII-only."""
+    asset = Path(asset)
+    if _is_ascii(asset):
+        return asset
+
+    candidates = [
+        Path(tempfile.gettempdir()) / "tsl_hand_landmarker.task",
+        Path(r"C:\Windows\Temp") / "tsl_hand_landmarker.task",
+    ]
+    target = next((path for path in candidates if _is_ascii(path)), candidates[0])
+    try:
+        if (
+            not target.exists()
+            or target.stat().st_size != asset.stat().st_size
+            or target.stat().st_mtime < asset.stat().st_mtime
+        ):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(asset, target)
+        return target
+    except OSError:
+        return asset
+
+
+class HandTracker:
+    """Thin wrapper around MediaPipe's HandLandmarker (IMAGE mode)."""
+
+    def __init__(
+        self,
+        asset: Path = DEFAULT_ASSET,
+        *,
+        max_side: int = 192,
+        fallback_side: int = 160,
+        min_detection_confidence: float = 0.20,
+    ):
+        self.enabled = False
+        self.error: str | None = None
+        self.max_side = int(max_side)
+        self.fallback_side = min(self.max_side, int(fallback_side))
+        self._landmarker = None
+        self._mp = None
+
+        if not Path(asset).exists():
+            self.error = f"hand model not found: {asset}"
+            return
+
+        try:
+            import mediapipe as mp
+            from mediapipe.tasks import python as mp_python
+            from mediapipe.tasks.python import vision
+
+            options = vision.HandLandmarkerOptions(
+                base_options=mp_python.BaseOptions(
+                    model_asset_path=str(ascii_asset_path(Path(asset)))
+                ),
+                running_mode=vision.RunningMode.IMAGE,
+                num_hands=2,
+                min_hand_detection_confidence=min_detection_confidence,
+                min_hand_presence_confidence=min_detection_confidence,
+                min_tracking_confidence=min_detection_confidence,
+            )
+            self._landmarker = vision.HandLandmarker.create_from_options(options)
+            self._mp = mp
+            self.enabled = True
+        except Exception as exc:  # pragma: no cover - depends on local install
+            self.error = f"{type(exc).__name__}: {exc}"
+
+    def _detect_at(self, roi_rgb: np.ndarray, side: int) -> HandInfo:
+        empty = HandInfo()
+        if not self.enabled or self._landmarker is None or self._mp is None:
+            return empty
+        if roi_rgb.size == 0:
+            return empty
+
+        height, width = roi_rgb.shape[:2]
+        longest = max(height, width)
+        if longest > side:
+            scale = side / longest
+            small = np.ascontiguousarray(
+                cv2.resize(
+                    roi_rgb,
+                    (max(1, int(width * scale)), max(1, int(height * scale))),
+                    interpolation=cv2.INTER_AREA,
+                )
+            )
+        else:
+            small = np.ascontiguousarray(roi_rgb)
+
+        try:
+            image = self._mp.Image(
+                image_format=self._mp.ImageFormat.SRGB, data=small
+            )
+            result = self._landmarker.detect(image)
+        except Exception as exc:  # pragma: no cover
+            self.error = f"{type(exc).__name__}: {exc}"
+            return empty
+
+        hands = result.hand_landmarks
+        if not hands:
+            return empty
+
+        boxes: list[tuple[float, float, float, float]] = []
+        centers: list[tuple[float, float]] = []
+        sizes: list[float] = []
+        o_gaps: list[float] = []
+        curled_counts: list[int] = []
+        for landmarks in hands:
+            xs = [point.x for point in landmarks]
+            ys = [point.y for point in landmarks]
+            x1, x2 = max(0.0, min(xs)), min(1.0, max(xs))
+            y1, y2 = max(0.0, min(ys)), min(1.0, max(ys))
+            boxes.append((x1, y1, x2, y2))
+            centers.append(((x1 + x2) / 2.0, (y1 + y2) / 2.0))
+            sizes.append(max(x2 - x1, y2 - y1))
+            gap, curled = _hand_shape(landmarks)
+            o_gaps.append(gap)
+            curled_counts.append(curled)
+
+        order = np.argsort(sizes)[::-1]
+        boxes = [boxes[i] for i in order]
+        centers = [centers[i] for i in order]
+        sizes = [sizes[i] for i in order]
+        o_gaps = [o_gaps[i] for i in order]
+        curled_counts = [curled_counts[i] for i in order]
+
+        distance = 99.0
+        vertical = 99.0
+        if len(centers) >= 2:
+            mean_size = max(1e-6, (sizes[0] + sizes[1]) / 2.0)
+            distance = float(
+                np.hypot(
+                    centers[0][0] - centers[1][0],
+                    centers[0][1] - centers[1][1],
+                )
+                / mean_size
+            )
+            vertical = float(abs(centers[0][1] - centers[1][1]) / mean_size)
+        center_offset = float(
+            min(np.hypot(cx - 0.5, cy - 0.5) for cx, cy in centers)
+        )
+
+        return HandInfo(
+            count=len(hands),
+            largest_fraction=float(sizes[0]),
+            second_fraction=float(sizes[1]) if len(sizes) > 1 else 0.0,
+            center_distance=distance,
+            center_offset=center_offset,
+            vertical_distance=vertical,
+            o_gaps=tuple(o_gaps),
+            curled_counts=tuple(curled_counts),
+            boxes=tuple(boxes),
+        )
+
+    def detect(self, roi_rgb: np.ndarray) -> HandInfo:
+        """Detect hands in an RGB square crop and measure their size.
+
+        ``largest_fraction`` is the longest side of the hand landmark box
+        divided by the crop side, i.e. directly comparable with the guide box
+        shown in the preview.  If the first pass finds nothing, a smaller
+        image is tried: the landmarker is more sensitive to small or slightly
+        blurry hands at a lower resolution.
+        """
+        info = self._detect_at(roi_rgb, self.max_side)
+        if info.count == 0 and self.fallback_side < self.max_side:
+            info = self._detect_at(roi_rgb, self.fallback_side)
+        return info

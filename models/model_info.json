@@ -1,0 +1,46 @@
+{
+  "class_names": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "K",
+    "L",
+    "M",
+    "N",
+    "O",
+    "P",
+    "R",
+    "S",
+    "T",
+    "U",
+    "V",
+    "Z",
+    "Ç"
+  ],
+  "image_size": [
+    64,
+    64
+  ],
+  "architecture": "TSL-CNN (Temel & Vural, VISAPP 2023)",
+  "dense_units": [
+    512,
+    256,
+    128,
+    64
+  ],
+  "loss": "kl_divergence",
+  "learning_rate": 0.002,
+  "trained_at": "2026-12-13T12:36:51",
+  "validation_metrics": {
+    "accuracy": 0.9857723712921143,
+    "loss": 0.05814531445503235,
+    "top3_accuracy": 0.9968588352203369
+  },
+  "training_images": 27064
+}
