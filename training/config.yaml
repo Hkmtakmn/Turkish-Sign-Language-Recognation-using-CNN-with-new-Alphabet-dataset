@@ -1,0 +1,18 @@
+# Training configuration for the TSL alphabet CNN.
+# Paths are relative to the repository root.
+
+data_dir: dataset
+image_size: 64
+batch_size: 64                # this PC has 3.8 GB RAM (128 may run out of memory)
+epochs: 20
+learning_rate: 0.002          # paper: 0.002 (Adam is used, as in the paper)
+loss: kl_divergence           # paper: KL divergence
+validation_split: 0.2
+seed: 42
+early_stopping_patience: 8    # paper: early stopping
+dropout: 0.0                  # paper: no dropout, BN + early stopping
+augmentation: false           # light on-the-fly augmentation if true
+dense_units: [512, 256, 128, 64]
+model_path: models/tsl_cnn.keras
+info_path: models/model_info.json
+results_dir: results
