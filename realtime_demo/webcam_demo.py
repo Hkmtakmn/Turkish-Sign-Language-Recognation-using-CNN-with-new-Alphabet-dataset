@@ -74,6 +74,11 @@ cv2.setNumThreads(1)
 
 WINDOW_NAME = "TSL Alfabe Tanima"
 REFERENCE_WINDOW = "TSL Alfabesi - B: iki O eli yan yana"
+# WINDOW_NORMAL alone can collapse to a tiny strip on scaled Windows
+# displays (e.g. 1920x1080 at 125%).  OpenCV sizes are in logical units, so
+# these give a readable preview (800x600) and a full reference sheet.
+PREVIEW_WINDOW_SIZE = (800, 600)
+REFERENCE_WINDOW_SIZE = (520, 622)
 
 # Zoom levels, relative to the green ROI.  The dataset hand occupies roughly
 # 46% of the frame.  These wide crops keep the arm/body context that the model
@@ -1561,6 +1566,7 @@ def run_webcam(args: argparse.Namespace) -> int:
     next_video_time = started
     last_log_time = started
     show_preview = True
+    preview_sized = False
     reference_sheet: np.ndarray | None = None
     show_reference = False
     capture_dir: Path | None = None
@@ -1695,6 +1701,9 @@ def run_webcam(args: argparse.Namespace) -> int:
 
             if viewer:
                 cv2.imshow(WINDOW_NAME, display)
+                if not preview_sized:
+                    cv2.resizeWindow(WINDOW_NAME, *PREVIEW_WINDOW_SIZE)
+                    preview_sized = True
                 key = cv2.waitKey(1) & 0xFF
                 if key in (27, ord("q"), ord("Q")):
                     break
@@ -1729,6 +1738,9 @@ def run_webcam(args: argparse.Namespace) -> int:
                         if show_reference:
                             cv2.namedWindow(REFERENCE_WINDOW, cv2.WINDOW_NORMAL)
                             cv2.imshow(REFERENCE_WINDOW, reference_sheet)
+                            cv2.resizeWindow(
+                                REFERENCE_WINDOW, *REFERENCE_WINDOW_SIZE
+                            )
                         else:
                             try:
                                 cv2.destroyWindow(REFERENCE_WINDOW)
