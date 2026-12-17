@@ -33,8 +33,10 @@ Accuracy tips:
   and is not in this dataset.  The small "B referans" thumbnail in the corner
   and the h key show the expected shape.
 * The classifier normalises the ROI brightness to the training-set mean, so a
-  dim webcam no longer turns B into another letter.  Hand detection retries on
-  the brightened ROI if the raw frame is too dark.
+  dim webcam no longer turns B into another letter.  Hand detection first
+  tries the raw ROI, then brightness-stretched and gamma-lifted copies
+  (including horizontal flips) when no hand is found, so dark hands and dark
+  clothing do not get rejected while hand-free frames still show "El yok".
 """
 
 from __future__ import annotations
@@ -891,10 +893,9 @@ class Classifier:
     ) -> np.ndarray:
         rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         roi, _ = roi_square(rgb, roi_ratio, roi_offset_y)
-        # Hand detection is deliberately done on the raw ROI: MediaPipe is
-        # trained on natural images and darkening/brightening can make it miss
-        # a hand (observed on the H class).  Only the classifier gets the
-        # brightness-normalised copy, inside crops_for_roi().
+        # Hand detection has its own dim-frame fallbacks inside
+        # HandTracker.detect(); the classifier gets the same raw ROI and
+        # applies illumination normalisation in crops_for_roi().
         return np.ascontiguousarray(roi)
 
     def crops_for_roi(self, roi_rgb: np.ndarray) -> tuple[np.ndarray, list[np.ndarray]]:
@@ -1097,18 +1098,6 @@ class AsyncClassifier:
                 hand = None
                 if self.hand_tracker is not None and self.hand_tracker.enabled:
                     hand = self.hand_tracker.detect(roi_rgb)
-                    if (
-                        hand.count == 0
-                        and self.classifier.auto_brightness
-                    ):
-                        # Very dim webcams can hide the hand from MediaPipe.
-                        # Retry on the brightened copy; the classifier already
-                        # uses it, so both stages see the same image.
-                        brightened = normalize_illumination(roi_rgb)
-                        if brightened is not roi_rgb:
-                            fallback = self.hand_tracker.detect(brightened)
-                            if fallback.count > 0:
-                                hand = fallback
                 combined, preview, scale, latency_ms = self.classifier.predict_roi(
                     roi_rgb
                 )

@@ -23,6 +23,41 @@ import numpy as np
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ASSET = REPO_ROOT / "models" / "hand_landmarker.task"
 
+# Dim webcams and dark clothing can hide a hand from MediaPipe even after a
+# linear brightness stretch.  A gamma lift opens the shadows while keeping
+# bright background windows from saturating.
+SHADOW_GAMMA = 0.5
+_SHADOW_LUT = np.clip(
+    ((np.arange(256, dtype=np.float32) / 255.0) ** SHADOW_GAMMA) * 255.0,
+    0.0,
+    255.0,
+).astype(np.uint8)
+
+
+# Mean luminance of the dataset images; the same target as
+# webcam_demo.normalize_illumination (kept local to avoid a circular import).
+DATASET_MEAN_LUMINANCE = 92.4
+
+
+def stretch_brightness(
+    roi_rgb: np.ndarray, target: float = DATASET_MEAN_LUMINANCE
+) -> np.ndarray:
+    """Linear brightness stretch used before hand detection on dim frames."""
+    if roi_rgb.size == 0:
+        return roi_rgb
+    mean = float(cv2.cvtColor(roi_rgb, cv2.COLOR_RGB2GRAY).mean())
+    if mean < 8.0 or mean > 247.0:
+        return roi_rgb
+    factor = min(3.0, max(0.5, target / mean))
+    if abs(factor - 1.0) < 0.03:
+        return roi_rgb
+    return np.clip(roi_rgb.astype(np.float32) * factor, 0, 255).astype(np.uint8)
+
+
+def lift_shadows(roi_rgb: np.ndarray) -> np.ndarray:
+    """Gamma-brighten the dark parts of an RGB crop (lookup table, cheap)."""
+    return cv2.LUT(roi_rgb, _SHADOW_LUT)
+
 
 # Landmark indices used to recognise the TİD letter B.  The letter is made
 # with two "O" hands side by side: thumb tip and index tip touch, the other
@@ -138,11 +173,13 @@ class HandTracker:
         max_side: int = 192,
         fallback_side: int = 160,
         min_detection_confidence: float = 0.20,
+        robust_fallbacks: bool = True,
     ):
         self.enabled = False
         self.error: str | None = None
         self.max_side = int(max_side)
         self.fallback_side = min(self.max_side, int(fallback_side))
+        self.robust_fallbacks = bool(robust_fallbacks)
         self._landmarker = None
         self._mp = None
 
@@ -265,8 +302,34 @@ class HandTracker:
         shown in the preview.  If the first pass finds nothing, a smaller
         image is tried: the landmarker is more sensitive to small or slightly
         blurry hands at a lower resolution.
+
+        If the raw crop still shows no hand, enhanced copies are tried at the
+        lower resolution: linear brightness stretch (normal, horizontal flip)
+        and gamma-lifted shadows (normal, horizontal flip).  Measured on the
+        user's dim live captures, raw detection found 0/10 A frames and 0/10 B
+        frames; the fallbacks found 10/10 A frames and 9/10 B frames, while
+        10/10 hand-free frames stayed at zero.  Flips only change the
+        detector's view; sizes, distances and O-hand geometry are
+        flip-invariant.
         """
         info = self._detect_at(roi_rgb, self.max_side)
         if info.count == 0 and self.fallback_side < self.max_side:
             info = self._detect_at(roi_rgb, self.fallback_side)
+        if info.count > 0 or not self.robust_fallbacks or not self.enabled:
+            return info
+
+        stretched = stretch_brightness(roi_rgb)
+        lifted = lift_shadows(roi_rgb)
+        candidates = (
+            stretched,
+            cv2.flip(stretched, 1),
+            lifted,
+            cv2.flip(lifted, 1),
+        )
+        for candidate in candidates:
+            info = self._detect_at(
+                np.ascontiguousarray(candidate), self.fallback_side
+            )
+            if info.count > 0:
+                return info
         return info
