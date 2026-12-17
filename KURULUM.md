@@ -168,7 +168,68 @@ görseli iki yönde):
 | Canlı kayıt çapraz doğrulaması (5+5 kare) | — | İki katmanda da B %100 |
 
 22 harfli webcam simülasyonu kalibrasyondan sonra da **22/22**; boş kare
-testi **0 harf**. Kalibrasyon bu CPU'da yaklaşık 2 dakika sürer.
+testi **0 harf**. Bu B kalibrasyonu bu CPU'da yaklaşık 2 dakika sürer.
+
+### Tüm harfleri kendi kameranıza kalibre etme (canlı kayıt)
+
+B kalibrasyonu yalnızca B'yi düzeltir. Alfabenin tamamını kendi el
+pozisyonunuz, ölçeğiniz, ışığınız ve arka planınızla kalibre etmek için kısa
+etiketli bir canlı kayıt alın:
+
+```powershell
+# Yönlendirmeli 22 harf kaydı (~2 dakika; sağ panelde büyük harf + veri seti örneği)
+C:\Users\m1er2\venvs\tsl-cnn\Scripts\python.exe training\collect_live.py
+
+# Yalnızca belirli harfleri yeniden kaydetmek için
+C:\Users\m1er2\venvs\tsl-cnn\Scripts\python.exe training\collect_live.py --classes "Z,E,G,H,P,S"
+
+# Kayıtları veri setiyle birleştirip models\tsl_cnn.keras'ı güncelleyin
+C:\Users\m1er2\venvs\tsl-cnn\Scripts\python.exe training\calibrate_live.py
+```
+
+`collect_live.py` her harf için ekranın sağ panelinde harfi büyük yazar ve
+veri setindeki örnek görseli gösterir; örnek, aynalı selfie önizlemesiyle
+uyuşması için yatay aynalıdır. "HAZIR OL" (~1,8 sn) sırasında örneğe bakın,
+"ŞİMDİ YAP!" (~2,2 sn) yazınca işareti yeşil kutuda yapıp sabit tutun.
+Kayıt `results\live_capture_<tarih>\<harf>\frame_XX.jpg` olarak yazılır
+(harf başına varsayılan 10 tam kare) ve `metadata.json` hangi klasörün hangi
+harfe ait olduğunu saklar; `results\` git'e girmediği için depoya eklenmez.
+Kaçırdığınız harfi `--classes A` gibi yalnızca o harfle yeniden çekebilirsiniz.
+`calibrate_live.py` tüm `results\live_capture_*` klasörlerini ve eski
+`results\b_capture_*` B kayıtlarını otomatik bulur; yanlış/boş çekilmiş bir
+klasörü silin veya `--captures` ile açıkça seçin.
+
+`calibrate_live.py` evrişim katmanlarını ve `fc1_relu` özelliklerini dondurup
+yalnızca sınıflandırma başlığını veri seti + sizin karelerinizle yeniden
+eğitir:
+
+- veri setinden tüm 22 sınıfın görselleri, B'nin dikey aynası ve diğer
+  sınıfların %74 ölçekli çerçeveli varyantları (`--other-pad 1`),
+- canlı kareler yatay aynalı (her sınıf), B ayrıca dikey aynalı ve 180°
+  dönmüş varyantlarıyla; 7 kırpmanın her biri ayrı örnek (`--user-weight 2`).
+
+Varsayılan `models\tsl_cnn.keras` yazılırken başlangıç modeli
+`models\tsl_cnn.base.keras` olur; böylece kalibrasyonlar üst üste birikmez.
+Rapor `results\live_calibration.json` dosyasına yazılır. Canlı doğruluk
+**kare bölmeli çapraz doğrulamadır**: her harfin çift indisli kareleriyle
+eğitilip tek kareler değerlendirilir, sonra tersi yapılır; yani raporlanan
+her kare eğitimde görülmemiştir. Bu makinedeki canlı kayıtla alınan sonuçlar
+(22 sınıf × 10 kare + eski B kaydı = 230 kare, 35 epoch, bu CPU'da yaklaşık 5
+dakika):
+
+| Test | Sonuç |
+| --- | --- |
+| Veri seti doğrulama, merkez kırpma (620 görsel) | Genel %99,35; B normal %100, B dikey ayna %99, B olmayan → B 0/420 |
+| Veri seti doğrulama, demo 7 kırpma topluluğu | Genel %98,55; B normal %100, B dikey ayna %99, B olmayan → B 0/420 |
+| Canlı kare bölmeli çapraz doğrulama (230 dışarıda kare) | %99,1; A, B, C…Ç sınıflarının tamamı ≥%90 (F ve P %90; yalnızca birer hata F→H, P→K) |
+| 22 sınıfın canlı karelerinin demo makinesinden tekrarı | 22/22 harf gösterildi; boş/elsiz karelerde 0 harf |
+
+Canlı kalibrasyon B'nin iki yönünü de öğrendiği için `calibrate_b.py` yerine
+geçer; canlı kalibrasyondan sonra `calibrate_b.py` çalıştırmayın (başlığı
+yalnızca B'ye göre yeniden yazar). Varsayılan ayarlar: `--epochs 35
+--user-weight 2 --other-pad 1 --learning-rate 5e-4`; kare bölmeli CV raporunu
+atlayıp daha hızlı eğitim için `--no-cv`, belirli kayıtlar için `--captures
+results\live_capture_...` kullanın.
 
 ## 4. Değerlendirme
 
@@ -205,8 +266,11 @@ Böylece el hafifçe ortada değilse veya veri setindeki boyuttan biraz büyük/
 küçükse de aynı harf kararlı çıkar. Ayrıca yeşil kutunun parlaklığı veri
 seti ortalamasına (92.4) otomatik olarak çekilir. Bu düzeltme karanlık
 karelerde B'yi %46'dan %100'e çıkarmıştır; `--no-auto-brightness` ile
-kapatılabilir. El algılama her zaman ham görüntüde yapılır; MediaPipe eli
-göremezse parlaklaştırılmış kopyada bir kez daha denenir.
+kapatılabilir. El algılama önce ham ROI'de 192 px, sonra 160 px denenir;
+hâlâ el bulunamazsa doğrusal parlaklık gerilmiş ve gölgeleri gamma ile
+açılmış kopyalar (normal ve yatay aynalı, 160 px) denenir. Karanlık canlı
+A/B kayıtlarında ham MediaPipe 0/10 el bulurken bu yedekler A'da 10/10,
+B'de 9/10 el buldu; elsiz karelerde sonuç 0 kaldı.
 
 ### Ekrandaki işaretler
 
@@ -321,6 +385,8 @@ C:\Users\m1er2\venvs\tsl-cnn\Scripts\python.exe realtime_demo\webcam_demo.py --v
 models\cnn_model.py          Makaledeki CNN mimarisi
 training\train.py            Eğitim
 training\calibrate_b.py      B başlık kalibrasyonu (webcam B yönü)
+training\collect_live.py     Yönlendirmeli 22 harf canlı webcam kaydı
+training\calibrate_live.py   Veri seti + canlı kayıtlarla başlık kalibrasyonu
 training\config.yaml         Ayarlar
 evaluation\test.py           Metrikler + karmaşıklık matrisi
 realtime_demo\webcam_demo.py Webcam / tek görsel demosu
@@ -368,7 +434,9 @@ requirements-win.txt         Windows için minimal bağımlılıklar
   komutunu çalıştırın; kayıt otomatik bulunur, model kalibre edilir ve demo
   bundan sonra varsayılan olarak kalibre modeli kullanır. Özgün model
   `models\tsl_cnn.base.keras` olarak yedeklenir; geri dönmek için bu dosyayı
-  `models\tsl_cnn.keras` üzerine kopyalayın.
+  `models\tsl_cnn.keras` üzerine kopyalayın. Tüm harfleri canlı karelerle
+  kalibre ettiyseniz (`training\collect_live.py` + `training\calibrate_live.py`)
+  `calibrate_b.py` çalıştırmayın; başlığı yalnızca B'ye göre yeniden yazar.
 - **`Trained model not found`**: Önce `training\train.py` ile modeli eğitin
   veya `models\tsl_cnn.keras` ile `models\model_info.json` dosyalarının
   yerinde olduğunu kontrol edin.

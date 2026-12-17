@@ -183,8 +183,61 @@ non-B classes × 20 + 100 B images evaluated in both orientations):
 | Live capture frame-split CV (5+5 frames) | — | both folds 100% B |
 
 The 22-letter simulated webcam video remains **22/22** and blank frames still
-produce **0** letters after calibration. Calibration takes about 2 minutes on
-this CPU.
+produce **0** letters after calibration. B-head calibration takes about 2
+minutes on this CPU.
+
+### Calibrating all letters to your own webcam
+
+`training/calibrate_b.py` only adjusts B. For the full alphabet, collect a
+short labelled sample of your own hand in your own room and lighting:
+
+```
+# guided 22-letter capture (~2 minutes; big letter + mirrored dataset reference)
+python training/collect_live.py
+
+# or only the letters you want to improve
+python training/collect_live.py --classes "Z,E,G,H,P,S"
+
+# combine your captures with the dataset and save models/tsl_cnn.keras
+python training/calibrate_live.py
+```
+
+`collect_live.py` shows each letter large on a right-hand panel next to the
+dataset reference (mirrored to match the mirrored selfie preview), then asks
+you to make the sign during a 2.2 s capture window. It writes 10 full frames
+per class to `results/live_capture_<timestamp>/<letter>/frame_XX.jpg` plus a
+`metadata.json`; nothing is committed because `results/` is ignored. Keep the
+reference panel in view so the handshape matches the dataset sign (for example
+two O hands side by side for B). If you miss a prompt, recapture just that
+letter (`--classes A`); `calibrate_live.py` discovers every
+`results/live_capture_*` folder and every older `results/b_capture_*` folder
+automatically.
+
+`calibrate_live.py` freezes the convolutional stack and `fc1_relu` features
+and retrains only the classification head on the dataset plus your frames
+(horizontal mirror for every class, and vertical mirror / 180° rotation for B).
+Your frames get `--user-weight 2` and the other classes keep framed/padded
+variants so they do not drift. It starts from `models/tsl_cnn.base.keras`
+when writing the default `models/tsl_cnn.keras` so repeated calibrations do not
+compound, and writes a report to `results/live_calibration.json`. Reported
+live accuracy is **frame-split cross-validation**: even frames train and odd
+frames are scored, then the reverse, so every reported frame is held out. On
+this machine's capture (22 classes × 10 frames + an older B capture, 230
+frames, 35 epochs, ~5 minutes on CPU):
+
+| Test | Result |
+| --- | --- |
+| Dataset holdout, centre crop (620 unseen images) | 99.35% overall; B normal 100%, B vertical flip 99%, non-B→B 0/420 |
+| Dataset holdout, demo 7-crop ensemble | 98.55% overall; B normal 100%, B vertical flip 99%, non-B→B 0/420 |
+| Live frame-split CV (held-out frames) | 99.1% (230 frames; A/B/C…Ç all ≥90%, only F→H and P→K once each) |
+| Replay of the captured frames through the demo state machine | 22/22 classes shown; blank / hand-free frames 0 letters |
+
+`calibrate_live.py` learns both B orientations too, so it replaces
+`calibrate_b.py` once you have live captures; rerunning `calibrate_b.py`
+afterwards would overwrite the all-letter head with the older B-only one.
+Useful options (defaults shown): `--epochs 35 --user-weight 2 --other-pad 1
+--learning-rate 5e-4 --captures results/live_capture_...`. Pass `--no-cv` to
+skip the frame-split report for a faster fit.
 
 ---
 
@@ -222,9 +275,13 @@ hand is slightly off-centre or closer/farther than the dataset framing.
 Before classification the ROI brightness is scaled to the training-set mean
 (92.4). This is not cosmetic: on validation images darkened to 50%, the raw
 model fell to 63.45% overall and **46% for B**, while the normalised pipeline
-kept **98.86% overall and 100% for B**. Hand detection still runs on the raw
-ROI (MediaPipe is trained on natural images); if it finds nothing, the demo
-retries on the brightened ROI so a dim webcam does not hide the hands.
+kept **98.86% overall and 100% for B**. Hand detection first tries the raw ROI
+at 192 px, then 160 px; if it still finds nothing it tries linear
+brightness-stretched and gamma-lifted shadow copies (normal and horizontally
+flipped, at 160 px). On dim captures where raw MediaPipe found 0/10 A and
+0/10 B frames, those fallbacks found 10/10 A and 9/10 B while 10/10 hand-free
+frames stayed at zero, so a dark room no longer rejects visible hands and
+hand-free frames still show **"El yok"** instead of a letter.
 
 A **small "B referans" thumbnail** in the corner always shows the expected B,
 and `h` opens the full alphabet sheet. This matters because TİD B is
@@ -324,6 +381,9 @@ per class were used for the focused tests), not the paper's numbers:
 | Blank / near-black / noise video (450 frames) | 0 letters shown |
 | Calibrated B holdout (7-crop ensemble) | 98.87% overall, B normal 100%, B vertical flip 99%, non-B→B 1/420 |
 | Live B capture, before → after calibration | E/A/H → B 10/10 (mean probability 100%) |
+| Live all-letter capture: frame-split CV (230 held-out frames) | 99.1% overall, A/B 100%, F/P 90%, other 18 classes 100% |
+| Live all-letter capture: dataset holdout (7-crop) | 98.55% overall, non-B→B 0/420 |
+| Demo replay of live captures / dataset video / blank video | 22/22 classes shown / 22/22 / 0 letters |
 | Demo speed (640×480, i3-10110U) | 30 FPS preview, 3.9 inferences/s, ~26 ms per inference |
 
 ---
@@ -347,6 +407,8 @@ tsl-alphabet-cnn
 ├── training
 │   ├── train.py
 │   ├── calibrate_b.py
+│   ├── collect_live.py
+│   ├── calibrate_live.py
 │   └── config.yaml
 ├── evaluation
 │   └── test.py
