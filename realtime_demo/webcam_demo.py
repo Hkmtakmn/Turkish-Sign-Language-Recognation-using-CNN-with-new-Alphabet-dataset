@@ -129,7 +129,9 @@ HAND_COUNTS = {
 }
 MIN_HAND_FRACTION = 0.16
 MAX_HAND_FRACTION = 0.95
-MAX_HAND_OFFSET = 0.38
+# 0.38 rejected a valid offline F frame at 0.380; 0.42 keeps it while still
+# steering clearly off-centre hands back to the dashed guide box.
+MAX_HAND_OFFSET = 0.42
 
 _FONT_CACHE: dict[int, ImageFont.ImageFont] = {}
 _FONT_CANDIDATES = [
@@ -199,15 +201,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--min-confidence",
         type=float,
-        default=0.35,
-        help="Below this confidence the demo shows 'Kararsız' (default 0.35).",
+        default=0.65,
+        help="Below this confidence the demo shows 'Kararsız' (default 0.65).",
     )
     parser.add_argument(
         "--min-margin",
         type=float,
-        default=0.10,
+        default=0.30,
         help="Required lead over the second letter before a prediction is "
-        "accepted (default 0.10).  Raise it if similar letters are confused.",
+        "accepted (default 0.30).  Raise it if similar letters are confused.",
     )
     parser.add_argument(
         "--confirm",

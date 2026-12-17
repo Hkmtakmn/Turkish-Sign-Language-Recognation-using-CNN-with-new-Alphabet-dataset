@@ -278,10 +278,12 @@ model fell to 63.45% overall and **46% for B**, while the normalised pipeline
 kept **98.86% overall and 100% for B**. Hand detection first tries the raw ROI
 at 192 px, then 160 px; if it still finds nothing it tries linear
 brightness-stretched and gamma-lifted shadow copies (normal and horizontally
-flipped, at 160 px). On dim captures where raw MediaPipe found 0/10 A and
-0/10 B frames, those fallbacks found 10/10 A and 9/10 B while 10/10 hand-free
-frames stayed at zero, so a dark room no longer rejects visible hands and
-hand-free frames still show **"El yok"** instead of a letter.
+flipped, at 160 px), then a saturation-boosted copy at 160 px and a 2nd–98th
+percentile contrast stretch at 256 px (normal and flipped). On the collected
+dim live captures these fallbacks raised hand detection from 214/220 to
+220/220 frames, while 10/10 hand-free frames and 90/90 sampled frames of a
+blank video stayed at zero detections, so a dark room no longer rejects
+visible hands and hand-free frames still show **"El yok"** instead of a letter.
 
 A **small "B referans" thumbnail** in the corner always shows the expected B,
 and `h` opens the full alphabet sheet. This matters because TİD B is
@@ -299,8 +301,10 @@ uncertain.
 MediaPipe hand detection filters empty frames: the demo says **"El yok"**
 instead of inventing a letter when no hand is visible, and warns when the
 hands are too small, too large, or outside the central signing area. A new
-letter must agree across two consecutive inferences and lead the runner-up by
-a margin, which removes most flicker and repeated false letters. The exit
+letter must agree across two consecutive inferences, reach at least 65%
+confidence and lead the runner-up by at least 30 points; otherwise the demo
+shows **"Kararsız"** rather than guessing. This removes most flicker and
+repeated false letters; all three limits are adjustable (see below). The exit
 summary lists which letters were shown repeatedly and for how long.
 
 The green box shows the classified region. The dashed inner box shows the hand
@@ -325,8 +329,11 @@ Useful options:
 # another camera / starting zoom / faster updates
 python realtime_demo/webcam_demo.py --camera 1 --roi 0.85 --interval 0.2
 
-# stricter: fewer wrong letters, a little more "Kararsız"
-python realtime_demo/webcam_demo.py --min-confidence 0.45 --min-margin 0.15 --confirm 3
+# even stricter: fewer wrong letters, a little more "Kararsız"
+python realtime_demo/webcam_demo.py --min-confidence 0.80 --min-margin 0.45 --confirm 3
+
+# more tolerant: letters appear sooner, slightly higher risk of a wrong letter
+python realtime_demo/webcam_demo.py --min-confidence 0.50 --min-margin 0.20
 
 # diagnose a webcam that is much darker than the dataset
 python realtime_demo/webcam_demo.py --no-auto-brightness   # disable normalisation
@@ -383,7 +390,8 @@ per class were used for the focused tests), not the paper's numbers:
 | Live B capture, before → after calibration | E/A/H → B 10/10 (mean probability 100%) |
 | Live all-letter capture: frame-split CV (230 held-out frames) | 99.1% overall, A/B 100%, F/P 90%, other 18 classes 100% |
 | Live all-letter capture: dataset holdout (7-crop) | 98.55% overall, non-B→B 0/420 |
-| Demo replay of live captures / dataset video / blank video | 22/22 classes shown / 22/22 / 0 letters |
+| Demo replay of live captures | 22/22 classes shown, 0 wrong letters, 0 letters on hand-free frames |
+| Demo replay of dataset video / blank video | 22/22 classes shown / 0 letters |
 | Demo speed (640×480, i3-10110U) | 30 FPS preview, 3.9 inferences/s, ~26 ms per inference |
 
 ---

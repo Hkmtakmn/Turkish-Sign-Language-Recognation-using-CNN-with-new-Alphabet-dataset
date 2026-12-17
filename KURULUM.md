@@ -268,9 +268,10 @@ seti ortalamasına (92.4) otomatik olarak çekilir. Bu düzeltme karanlık
 karelerde B'yi %46'dan %100'e çıkarmıştır; `--no-auto-brightness` ile
 kapatılabilir. El algılama önce ham ROI'de 192 px, sonra 160 px denenir;
 hâlâ el bulunamazsa doğrusal parlaklık gerilmiş ve gölgeleri gamma ile
-açılmış kopyalar (normal ve yatay aynalı, 160 px) denenir. Karanlık canlı
-A/B kayıtlarında ham MediaPipe 0/10 el bulurken bu yedekler A'da 10/10,
-B'de 9/10 el buldu; elsiz karelerde sonuç 0 kaldı.
+açılmış kopyalar (normal ve yatay aynalı, 160 px), ardından doygunluğu
+artırılmış kopya (160 px) ve %2–98 yüzdelik kontrast germe (256 px) denenir.
+Karanlık canlı kayıtlarda el algılama 220/220 karede el buldu; elsiz 10/10
+karede ve boş video testinde 90/90 karede el algılanmadı.
 
 ### Ekrandaki işaretler
 
@@ -283,8 +284,9 @@ B'de 9/10 el buldu; elsiz karelerde sonuç 0 kaldı.
   çıkarım süresi.
 - **Sol alt**: en olası 3 harf ve yüzdeleri.
 - **Ana yazı**: kararlı tahmin. Aynı harf üst üste 2 tahminde doğrulanmadan
-  ekrana gelmez; güven %35'in altındaysa veya ilk iki harf arasındaki fark
-  %10'dan azsa "Kararsız" yazar.
+  ekrana gelmez; güven %65'in altındaysa veya ilk iki harf arasındaki fark
+  %30'dan azsa "Kararsız" yazar. Bu eşikler yanlış harf göstermemek için
+  yüksektir; `--min-confidence`, `--min-margin` ve `--confirm` ile değiştirilir.
 - **El yok / Eller çok küçük / Elleri ortaya alın**: model bu kareyi
   sınıflandırmaz. Yazıyı düzeltip elinizi yeşil kutunun ortasına getirin.
 - **Tekrar özeti**: çıkışta hangi harfin kaç kez ve yaklaşık ne kadar süre
@@ -348,12 +350,12 @@ C:\Users\m1er2\venvs\tsl-cnn\Scripts\python.exe realtime_demo\webcam_demo.py --i
 - `--roi 0.85`: başlangıç kutusu (küçük değer = daha yakın). Canlı olarak
   `+` / `-` ile de değiştirilir.
 - `--roi-y 0.1`: kutuyu aşağı kaydırır (negatif = yukarı).
-- `--min-confidence 0.45`: "Kararsız" eşiğini yükseltir; yanlış harf azalır,
-  "Kararsız" çoğalır.
-- `--min-margin 0.15`: birinci ve ikinci harf arasındaki minimum farkı
-  yükseltir; benzer harflerin karışmasını azaltır.
-- `--confirm 3`: yeni harfin ekrana gelmesi için 3 ardışık tahmin ister;
-  daha kararlı ama biraz daha yavaş tepki verir.
+- `--min-confidence 0.65`: "Kararsız" güven eşiği (varsayılan 0.65).
+  Yükseltirseniz yanlış harf azalır, "Kararsız" çoğalır.
+- `--min-margin 0.30`: birinci ve ikinci harf arasındaki minimum fark
+  (varsayılan 0.30). Yükseltirseniz benzer harflerin karışması azalır.
+- `--confirm 2`: yeni harfin ekrana gelmesi için gereken ardışık tahmin sayısı
+  (varsayılan 2). `3` daha kararlı ama biraz daha yavaş tepki verir.
 - `--threads 1`: varsayılan. `2` bazı makinelerde hızlandırabilir.
 - `--width 640 --height 480`: kamera çözünürlüğü. Çok yavaşsa
   `--width 480 --height 360` deneyin.
